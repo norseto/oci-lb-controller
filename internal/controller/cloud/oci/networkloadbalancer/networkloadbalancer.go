@@ -174,6 +174,38 @@ func determinePort(spec api.LBRegistrarSpec) int {
 	return spec.NodePort
 }
 
+type backendIdentity struct {
+	ipAddress string
+	port      int
+	weight    int
+}
+
+func sameBackends(current []ocilb.Backend, desired []ocilb.BackendDetails) bool {
+	if len(current) != len(desired) {
+		return false
+	}
+
+	currentCounts := make(map[backendIdentity]int, len(current))
+	for _, backend := range current {
+		if backend.IpAddress == nil || *backend.IpAddress == "" || backend.Port == nil || backend.Weight == nil {
+			return false
+		}
+		identity := backendIdentity{*backend.IpAddress, *backend.Port, *backend.Weight}
+		currentCounts[identity]++
+	}
+	for _, backend := range desired {
+		if backend.IpAddress == nil || backend.Port == nil || backend.Weight == nil {
+			return false
+		}
+		identity := backendIdentity{*backend.IpAddress, *backend.Port, *backend.Weight}
+		if currentCounts[identity] == 0 {
+			return false
+		}
+		currentCounts[identity]--
+	}
+	return true
+}
+
 func RegisterBackends(
 	ctx context.Context,
 	provider common.ConfigurationProvider,
@@ -195,6 +227,23 @@ func RegisterBackends(
 		return err
 	}
 
+	details := make([]ocilb.BackendDetails, 0, len(targets.Items))
+	for _, target := range targets.Items {
+		ipaddr := models.GetIPAddress(&target)
+		details = append(details, ocilb.BackendDetails{
+			IpAddress: &ipaddr,
+			Port:      common.Int(determinePort(spec)),
+			Weight:    common.Int(spec.Weight),
+		})
+	}
+	if sameBackends(current.Backends, details) {
+		logger.V(1).Info("backend membership unchanged, skipping update")
+		return nil
+	}
+	if len(details) == 0 {
+		logger.Info("no backends found, clearing backend set")
+	}
+
 	currentChecker := current.HealthChecker
 	healthChecker := ocilb.HealthCheckerDetails{
 		Protocol:          currentChecker.Protocol,
@@ -207,19 +256,6 @@ func RegisterBackends(
 		ResponseBodyRegex: currentChecker.ResponseBodyRegex,
 		RequestData:       currentChecker.RequestData,
 		ResponseData:      currentChecker.ResponseData,
-	}
-
-	details := make([]ocilb.BackendDetails, 0)
-	for _, target := range targets.Items {
-		ipaddr := models.GetIPAddress(&target)
-		details = append(details, ocilb.BackendDetails{
-			IpAddress: &ipaddr,
-			Port:      common.Int(determinePort(spec)),
-			Weight:    common.Int(spec.Weight),
-		})
-	}
-	if len(details) == 0 {
-		logger.Info("no backends found, clearing backend set")
 	}
 
 	currentPolicy := string(current.Policy)

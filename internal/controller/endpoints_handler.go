@@ -25,6 +25,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"maps"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/tools/record"
@@ -40,7 +41,8 @@ import (
 // EndpointsHandler handles Endpoints resource events for service-based node filtering.
 type EndpointsHandler struct {
 	client.Client
-	Recorder record.EventRecorder
+	Recorder  record.EventRecorder
+	apiReader client.Reader
 }
 
 // Create handles endpoints creation events.
@@ -62,6 +64,14 @@ func (eh *EndpointsHandler) Update(
 ) {
 	logger := log.FromContext(ctx, "endpoints", evt.ObjectNew.GetName(), "namespace", evt.ObjectNew.GetNamespace())
 	logger.V(1).Info("endpoints update")
+	// Endpoints is retained for compatibility with existing service filtering.
+	previous, oldOK := evt.ObjectOld.(*corev1.Endpoints) //nolint:staticcheck
+	current, newOK := evt.ObjectNew.(*corev1.Endpoints)  //nolint:staticcheck
+	if oldOK && newOK &&
+		maps.Equal(readyEndpointIPs(previous), readyEndpointIPs(current)) &&
+		maps.Equal(endpointPortSet(previous), endpointPortSet(current)) {
+		return
+	}
 	eh.handleEndpointsChange(ctx, evt.ObjectNew)
 }
 
@@ -84,6 +94,35 @@ func (eh *EndpointsHandler) Generic(
 	// Do nothing
 }
 
+// Use the same IP set for event filtering and backend node selection.
+func readyEndpointIPs(endpoints *corev1.Endpoints) map[string]struct{} { //nolint:staticcheck
+	addresses := make(map[string]struct{})
+	for _, subset := range endpoints.Subsets {
+		for _, address := range subset.Addresses {
+			if address.IP != "" {
+				addresses[address.IP] = struct{}{}
+			}
+		}
+	}
+	return addresses
+}
+
+type endpointPortIdentity struct {
+	name     string
+	port     int32
+	protocol corev1.Protocol
+}
+
+func endpointPortSet(endpoints *corev1.Endpoints) map[endpointPortIdentity]struct{} { //nolint:staticcheck
+	ports := make(map[endpointPortIdentity]struct{})
+	for _, subset := range endpoints.Subsets {
+		for _, port := range subset.Ports {
+			ports[endpointPortIdentity{port.Name, port.Port, port.Protocol}] = struct{}{}
+		}
+	}
+	return ports
+}
+
 // handleEndpointsChange processes endpoints changes and updates affected LBRegistrar resources.
 func (eh *EndpointsHandler) handleEndpointsChange(ctx context.Context, obj client.Object) {
 	logger := log.FromContext(ctx, "endpoints", obj.GetName(), "namespace", obj.GetNamespace())
@@ -96,54 +135,24 @@ func (eh *EndpointsHandler) handleEndpointsChange(ctx context.Context, obj clien
 	}
 
 	affectedCount := 0
+	serviceKey := client.ObjectKeyFromObject(obj).String()
 	for _, lb := range list.Items {
-		shouldUpdate := false
-
-		// Check single service configuration (backward compatibility)
-		if lb.Spec.Service != nil &&
-			lb.Spec.Service.FilterByEndpoints &&
-			lb.Spec.Service.Namespace == obj.GetNamespace() &&
-			lb.Spec.Service.Name == obj.GetName() {
-			shouldUpdate = true
+		if !watchesServiceEndpoints(lb.Spec, serviceKey) {
+			continue
 		}
-
-		// Check multi-service configuration
-		if len(lb.Spec.Services) > 0 {
-			for _, service := range lb.Spec.Services {
-				if service.FilterByEndpoints &&
-					service.Namespace == obj.GetNamespace() &&
-					service.Name == obj.GetName() {
-					shouldUpdate = true
-					break
-				}
-			}
+		registrar, err := requestRegistrarRefresh(ctx, eh.Client, eh.apiReader, client.ObjectKeyFromObject(&lb), serviceKey)
+		if err != nil {
+			logger.Error(err, "failed to update LBRegistrar status", "registrar", lb.Name)
+			continue
 		}
-
-		if shouldUpdate {
-			// Update status to trigger reconciliation
-			if lb.Status.Phase != api.PhasePending && lb.Status.Phase != api.PhaseNew {
-				lb.Status.Phase = api.PhasePending
-				if err := eh.Status().Update(ctx, &lb); err != nil {
-					logger.Error(
-						err,
-						"failed to update LBRegistrar status",
-						"registrar",
-						lb.Name,
-					)
-					continue
-				}
-				eh.Recorder.Event(
-					&lb,
-					corev1.EventTypeNormal,
-					"EndpointsChanged",
-					fmt.Sprintf(
-						"Service %s/%s endpoints changed, triggering reconciliation",
-						obj.GetNamespace(),
-						obj.GetName(),
-					),
-				)
-				affectedCount++
-			}
+		if registrar != nil {
+			eh.Recorder.Event(
+				registrar,
+				corev1.EventTypeNormal,
+				"EndpointsChanged",
+				fmt.Sprintf("Service %s endpoints changed, triggering reconciliation", serviceKey),
+			)
+			affectedCount++
 		}
 	}
 

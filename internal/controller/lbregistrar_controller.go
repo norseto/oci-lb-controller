@@ -24,13 +24,16 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/tools/record"
+	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -45,6 +48,7 @@ import (
 
 var (
 	getConfigurationProviderFunc = getConfigurationProvider
+	getBackendSetFunc            = oci.GetBackendSet
 	registerBackendsFunc         = oci.RegisterBackends
 )
 
@@ -69,8 +73,7 @@ type LBRegistrarReconciler struct {
 // the cluster state reflects the LBRegistrar specification.
 // For more details, check Reconcile and its Result here:
 // - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.17.0/pkg/reconcile
-func (r *LBRegistrarReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	result := ctrl.Result{}
+func (r *LBRegistrarReconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ctrl.Result, reconcileErr error) {
 	shouldUpdate := false
 
 	registrar := &api.LBRegistrar{}
@@ -88,19 +91,30 @@ func (r *LBRegistrarReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		if !shouldUpdate {
 			return
 		}
-		if err := r.Status().Update(ctx, registrar); err != nil {
+		// Keep the resource version used for registration so a newer request cannot be cleared.
+		if err := client.IgnoreNotFound(r.Status().Update(ctx, registrar)); err != nil {
 			logger.Error(err, "unable to update LBRegistrar status")
+			reconcileErr = errors.Join(reconcileErr, err)
 		}
 	}()
+
+	if stalePendingSelection(registrar) {
+		// Persist the full request before starting preflight or registration.
+		registrar.Status.Phase = api.PhasePending
+		registrar.Status.PendingServices = nil
+		shouldUpdate = true
+		return result, nil
+	}
 
 	switch registrar.Status.Phase {
 	case api.PhaseNew:
 		logger.Info("reconciling pending registrar")
 		registrar.Status.Phase = api.PhasePending
+		registrar.Status.PendingServices = nil
 		shouldUpdate = true
 	case api.PhasePending:
 		logger.Info("reconciling pending registrar")
-		provider, err := getConfigurationProvider(ctx, r.Client, registrar)
+		provider, err := getConfigurationProviderFunc(ctx, r.Client, registrar)
 		if err != nil {
 			logger.Error(err, "unable to create configuration provider")
 			r.Recorder.Eventf(
@@ -113,13 +127,16 @@ func (r *LBRegistrarReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 			return result, fmt.Errorf("unable to create configuration provider: %w", err)
 		}
 
-		backends, err := oci.GetBackendSet(ctx, provider, registrar.Spec)
-		if err != nil {
-			logger.Error(err, "unable to get backend set")
-			r.Recorder.Eventf(registrar, corev1.EventTypeWarning, "Failed", "unable to get backend set: %v", err)
-			return result, err
+		selected := selectedBackendSets(registrar)
+		if _, includesDefault := selected[registrar.Spec.BackendSetName]; selected == nil || includesDefault {
+			backends, err := getBackendSetFunc(ctx, provider, registrar.Spec)
+			if err != nil {
+				logger.Error(err, "unable to get backend set")
+				r.Recorder.Eventf(registrar, corev1.EventTypeWarning, "Failed", "unable to get backend set: %v", err)
+				return result, err
+			}
+			logger.Info("got current backends", "backends", backends)
 		}
-		logger.Info("got current backends", "backends", backends)
 		registrar.Status.Phase = api.PhaseRegistering
 		shouldUpdate = true
 	case api.PhaseRegistering:
@@ -149,6 +166,9 @@ func (r *LBRegistrarReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 			return ctrl.Result{RequeueAfter: 90 * time.Second}, nil
 		}
 		registrar.Status.Phase = api.PhaseReady
+		registrar.Status.PendingServices = nil
+		generation := registrar.Generation
+		registrar.Status.ObservedGeneration = &generation
 		shouldUpdate = true
 	}
 
@@ -161,12 +181,123 @@ func (r *LBRegistrarReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&api.LBRegistrar{}).
 		Watches(
 			&corev1.Node{},
-			&NodeHandler{Client: r.Client, Recorder: r.Recorder},
+			&NodeHandler{Client: r.Client, Recorder: r.Recorder, apiReader: mgr.GetAPIReader()},
 			builder.WithPredicates(predicate.ResourceVersionChangedPredicate{}),
 		).
-		Watches(&corev1.Endpoints{}, &EndpointsHandler{Client: r.Client, Recorder: r.Recorder}, //nolint:staticcheck
-			builder.WithPredicates(predicate.ResourceVersionChangedPredicate{})).
+		Watches(
+			&corev1.Endpoints{}, //nolint:staticcheck
+			&EndpointsHandler{Client: r.Client, Recorder: r.Recorder, apiReader: mgr.GetAPIReader()},
+			builder.WithPredicates(predicate.ResourceVersionChangedPredicate{}),
+		).
 		Complete(r)
+}
+
+// requestRegistrarRefresh returns the updated registrar when a refresh was persisted.
+func requestRegistrarRefresh(
+	ctx context.Context,
+	clnt client.Client,
+	reader client.Reader,
+	key client.ObjectKey,
+	serviceKey string,
+) (*api.LBRegistrar, error) {
+	if reader == nil {
+		reader = clnt
+	}
+	var updated *api.LBRegistrar
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		registrar := &api.LBRegistrar{}
+		if err := reader.Get(ctx, key, registrar); err != nil {
+			return client.IgnoreNotFound(err)
+		}
+		status := &registrar.Status
+		switch {
+		case status.Phase == api.PhaseNew:
+			return nil
+		case serviceKey == "":
+			if status.Phase == api.PhasePending && len(status.PendingServices) == 0 {
+				return nil
+			}
+			status.PendingServices = nil
+		case stalePendingSelection(registrar):
+			status.PendingServices = nil
+		case !watchesServiceEndpoints(registrar.Spec, serviceKey):
+			return nil
+		case status.Phase == api.PhaseReady:
+			status.PendingServices = nil
+			if isGenerationObserved(registrar) {
+				status.PendingServices = []string{serviceKey}
+			}
+		case status.Phase == api.PhasePending || status.Phase == api.PhaseRegistering:
+			if len(status.PendingServices) > 0 && !slices.Contains(status.PendingServices, serviceKey) {
+				status.PendingServices = append(status.PendingServices, serviceKey)
+			} else if status.Phase == api.PhasePending {
+				return nil
+			}
+		default:
+			// A registrar without an initialized phase still needs its initial full refresh.
+			status.PendingServices = nil
+		}
+		// Returning to Pending invalidates any completion for the work in progress.
+		status.Phase = api.PhasePending
+		if err := clnt.Status().Update(ctx, registrar); err != nil {
+			return client.IgnoreNotFound(err)
+		}
+		updated = registrar
+		return nil
+	})
+	return updated, err
+}
+
+func stalePendingSelection(registrar *api.LBRegistrar) bool {
+	status := &registrar.Status
+	return (status.Phase == api.PhasePending || status.Phase == api.PhaseRegistering) &&
+		len(status.PendingServices) > 0 && !isGenerationObserved(registrar)
+}
+
+func isGenerationObserved(registrar *api.LBRegistrar) bool {
+	observed := registrar.Status.ObservedGeneration
+	return observed != nil && *observed == registrar.Generation
+}
+
+func effectiveServices(spec api.LBRegistrarSpec) []api.ServiceSpec {
+	if len(spec.Services) > 0 {
+		return spec.Services
+	}
+	if spec.Service != nil {
+		return []api.ServiceSpec{*spec.Service}
+	}
+	return nil
+}
+
+func endpointServiceKey(service api.ServiceSpec) string {
+	return client.ObjectKey{Namespace: service.Namespace, Name: service.Name}.String()
+}
+
+func watchesServiceEndpoints(spec api.LBRegistrarSpec, key string) bool {
+	return slices.ContainsFunc(effectiveServices(spec), func(service api.ServiceSpec) bool {
+		return service.FilterByEndpoints && endpointServiceKey(service) == key
+	})
+}
+
+func serviceBackendSet(spec api.LBRegistrarSpec, service api.ServiceSpec) string {
+	if len(spec.Services) > 0 && service.BackendSetName != "" {
+		return service.BackendSetName
+	}
+	return spec.BackendSetName
+}
+
+// selectedBackendSets returns nil for a full refresh and an empty map if the selected services no longer exist.
+func selectedBackendSets(registrar *api.LBRegistrar) map[string]struct{} {
+	if len(registrar.Status.PendingServices) == 0 {
+		return nil
+	}
+	selected := make(map[string]struct{})
+	for _, service := range effectiveServices(registrar.Spec) {
+		if service.FilterByEndpoints && slices.Contains(registrar.Status.PendingServices, endpointServiceKey(service)) {
+			selected[serviceBackendSet(registrar.Spec, service)] = struct{}{}
+		}
+	}
+	return selected
 }
 
 // getConfigurationProvider retrieves the OCI ConfigurationProvider using the API key and private key
@@ -207,6 +338,11 @@ func register(ctx context.Context, clnt client.Client, registrar *api.LBRegistra
 
 	// Backward compatibility: single service registration
 	spec := registrar.Spec
+	if selected := selectedBackendSets(registrar); selected != nil {
+		if _, ok := selected[spec.BackendSetName]; !ok {
+			return nil, nil
+		}
+	}
 	if spec.Service != nil {
 		logger.Info(
 			"single service specified, trying to get nodePort from service",
@@ -310,15 +446,7 @@ func getNodesForService(ctx context.Context, clnt client.Client, svcSpec *api.Se
 		return nil, fmt.Errorf("failed to get endpoints for service %s/%s: %w", svcSpec.Namespace, svcSpec.Name, err)
 	}
 
-	// Collect Pod IP addresses from Endpoints
-	podIPs := make(map[string]struct{})
-	for _, subset := range endpoints.Subsets {
-		for _, address := range subset.Addresses {
-			if address.IP != "" {
-				podIPs[address.IP] = struct{}{}
-			}
-		}
-	}
+	podIPs := readyEndpointIPs(endpoints)
 
 	if len(podIPs) == 0 {
 		logger.Info("no endpoints found for service", "service", svcSpec.Name)
@@ -368,19 +496,20 @@ func registerMultipleServices(
 	registrar *api.LBRegistrar,
 ) error {
 	logger := log.FromContext(ctx)
+	selected := selectedBackendSets(registrar)
 
-	// Process each service and collect all backend registrations
+	// Run every entry in the selected groups in its configured order.
 	for i, svcSpec := range registrar.Spec.Services {
+		backendSet := serviceBackendSet(registrar.Spec, svcSpec)
+		if _, ok := selected[backendSet]; selected != nil && !ok {
+			continue
+		}
 		logger.Info("processing service", "index", i, "service", svcSpec.Name, "namespace", svcSpec.Namespace)
 
 		// Create a spec for this specific service
 		serviceSpec := registrar.Spec
 		serviceSpec.Service = &svcSpec
-
-		// Override backend set name if specified in service
-		if svcSpec.BackendSetName != "" {
-			serviceSpec.BackendSetName = svcSpec.BackendSetName
-		}
+		serviceSpec.BackendSetName = backendSet
 
 		// Override weight if specified in service
 		if svcSpec.Weight > 0 {

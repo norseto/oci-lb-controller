@@ -102,6 +102,18 @@ This operator provides the following features:
           filterByEndpoints: true
     ```
 
+## Regenerate the Distributed Installer
+
+The distributed installer uses the verified image digest for release `v0.7.0-alpha.18`. Run this command from the repository root to regenerate it.
+
+```bash
+make build-installer IMG=docker.io/norseto/oci-lb-registrar@sha256:32439187a1e481c365287f6fc88988793ff0ada55ac8ee1f8a45a6fe7783f093
+```
+
+For a future release, resolve its published tag to the multi-platform image index digest. Use `cosign` to verify the signature on that digest against the trusted GitHub Actions release workflow identity and OIDC issuer, then pass the verified digest-qualified image as `IMG`.
+
+For local development, `make build-installer` defaults to `controller:latest` and accepts a custom `IMG`.
+
 ## Working Principle
 
 1. When `LBRegistrar` resource is created, the operator establishes a connection to the OCI LoadBalancer

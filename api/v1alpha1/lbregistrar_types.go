@@ -133,6 +133,15 @@ type LBRegistrarStatus struct {
 	// INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
 	// Important: Run "make" to regenerate code after modifying this file
 	Phase string `json:"phase,omitempty"`
+
+	// PendingServices contains namespace/name keys selected by Endpoints events.
+	// An empty list during pending or registering work means a full refresh.
+	// +optional
+	PendingServices []string `json:"pendingServices,omitempty"`
+
+	// ObservedGeneration is the LBRegistrar spec generation most recently applied successfully.
+	// +optional
+	ObservedGeneration *int64 `json:"observedGeneration,omitempty"`
 }
 
 //+kubebuilder:object:root=true

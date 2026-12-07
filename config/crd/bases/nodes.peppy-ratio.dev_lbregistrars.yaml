@@ -204,6 +204,18 @@ spec:
           status:
             description: LBRegistrarStatus defines the observed state of LBRegistrar
             properties:
+              observedGeneration:
+                description: ObservedGeneration is the LBRegistrar spec generation
+                  most recently applied successfully.
+                format: int64
+                type: integer
+              pendingServices:
+                description: |-
+                  PendingServices contains namespace/name keys selected by Endpoints events.
+                  An empty list during pending or registering work means a full refresh.
+                items:
+                  type: string
+                type: array
               phase:
                 description: |-
                   INSERT ADDITIONAL STATUS FIELD - define observed state of cluster

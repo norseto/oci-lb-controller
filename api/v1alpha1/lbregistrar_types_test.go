@@ -1,6 +1,8 @@
 package v1alpha1
 
 import (
+	"encoding/json"
+	"slices"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -10,6 +12,7 @@ import (
 )
 
 func TestDeepCopyFunctions(t *testing.T) {
+	generation := int64(7)
 	original := &LBRegistrar{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "sample",
@@ -48,7 +51,7 @@ func TestDeepCopyFunctions(t *testing.T) {
 				},
 			},
 		},
-		Status: LBRegistrarStatus{Phase: PhaseReady},
+		Status: LBRegistrarStatus{Phase: PhasePending, PendingServices: []string{"default/svc"}, ObservedGeneration: &generation},
 	}
 
 	copied := original.DeepCopy()
@@ -102,6 +105,16 @@ func TestDeepCopyFunctions(t *testing.T) {
 	if statusCopy == &original.Status || statusCopy.Phase != original.Status.Phase {
 		t.Fatalf("status DeepCopy failed")
 	}
+	statusCopy.PendingServices[0] = "default/other"
+	copied.Status.PendingServices[0] = "default/copied"
+	if original.Status.PendingServices[0] != "default/svc" {
+		t.Fatal("pending services slice should be copied")
+	}
+	*statusCopy.ObservedGeneration = 9
+	*copied.Status.ObservedGeneration = 10
+	if *original.Status.ObservedGeneration != 7 {
+		t.Fatal("observed generation pointer should be copied")
+	}
 
 	if original.DeepCopyObject() == nil {
 		t.Fatalf("DeepCopyObject should not return nil")
@@ -138,6 +151,43 @@ func TestDeepCopyFunctions(t *testing.T) {
 	var nilPrivate *PrivateKeySpec
 	if nilPrivate.DeepCopy() != nil {
 		t.Fatalf("nil private key copy should be nil")
+	}
+}
+
+func TestPendingStatusJSON(t *testing.T) {
+	want := []string{"default/first", "example/second"}
+	generation := int64(0)
+	data, err := json.Marshal(LBRegistrarStatus{Phase: PhasePending, PendingServices: want, ObservedGeneration: &generation})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload struct {
+		PendingServices    []string `json:"pendingServices"`
+		ObservedGeneration *int64   `json:"observedGeneration"`
+	}
+	if err := json.Unmarshal(data, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(payload.PendingServices, want) {
+		t.Fatalf("serialized selection = %v, want %v", payload.PendingServices, want)
+	}
+	if payload.ObservedGeneration == nil || *payload.ObservedGeneration != generation {
+		t.Fatal("explicit generation zero must be serialized")
+	}
+
+	data, err = json.Marshal(LBRegistrarStatus{Phase: PhasePending})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var full map[string]json.RawMessage
+	if err := json.Unmarshal(data, &full); err != nil {
+		t.Fatal(err)
+	}
+	if _, present := full["pendingServices"]; present {
+		t.Fatal("full refresh should omit pendingServices")
+	}
+	if _, present := full["observedGeneration"]; present {
+		t.Fatal("unknown generation should omit observedGeneration")
 	}
 }
 

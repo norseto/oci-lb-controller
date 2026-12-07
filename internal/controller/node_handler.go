@@ -41,7 +41,8 @@ import (
 // NodeHandler is a struct that implements the TypedEventHandler interface.
 type NodeHandler struct {
 	client.Client
-	Recorder record.EventRecorder
+	Recorder  record.EventRecorder
+	apiReader client.Reader
 }
 
 // Create handles node creation events.
@@ -99,17 +100,15 @@ func (nh *NodeHandler) refreshToPending(ctx context.Context, nodeName string) {
 		logger.Error(err, "failed to list LBRegistrar")
 		return
 	}
-	clnt := nh.Client
 	for _, lb := range list.Items {
-		if lb.Status.Phase == api.PhasePending || lb.Status.Phase == api.PhaseNew {
-			continue
-		}
-		lb.Status.Phase = api.PhasePending
-		if err := clnt.Status().Update(ctx, &lb); err != nil {
+		registrar, err := requestRegistrarRefresh(ctx, nh.Client, nh.apiReader, client.ObjectKeyFromObject(&lb), "")
+		if err != nil {
 			logger.Error(err, "failed to update LBRegistrar", "registrar", lb.Name)
 			continue
 		}
-		nh.Recorder.Event(&lb, corev1.EventTypeNormal, "PhaseChange", lb.Status.Phase)
+		if registrar != nil {
+			nh.Recorder.Event(registrar, corev1.EventTypeNormal, "PhaseChange", registrar.Status.Phase)
+		}
 	}
 }
 
