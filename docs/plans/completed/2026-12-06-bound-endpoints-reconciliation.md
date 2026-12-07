@@ -1,7 +1,7 @@
 ---
 title: Bound Endpoints reconciliation to affected backend targets
-status: in_progress
-review_status: none
+status: completed
+review_status: approved
 template_version: 3.1.0
 skill_version: 2.1.1
 created_at: 2026-12-05T16:13:04Z
@@ -9,7 +9,7 @@ created_at: 2026-12-05T16:13:04Z
 
 # Bound Endpoints reconciliation to affected backend targets
 
-Parent Strategy: [Remediate the three remaining Daybreak findings](../../strategies/active/2026-12-06-remaining-daybreak-fixes.md), workstream W1. Its review is GO, its handoff is ready, and the user approved its boundaries with "この分割と範囲を承認します。" This child was requested with "それでは、計画をまとめて作成してください。"
+Parent Strategy: [Remediate the three remaining Daybreak findings](../../strategies/completed/2026-12-06-remaining-daybreak-fixes.md), workstream W1. Its review is GO, its handoff is ready, and the user approved its boundaries with "この分割と範囲を承認します。" This child was requested with "それでは、計画をまとめて作成してください。"
 
 ## Objective and Requirement Authority
 
@@ -150,7 +150,9 @@ Implementation approval quote: "それでは、更新条件とPhaseの組合せ�
 
 Planning review result: GO. M1-M10 maps both executed F2 orderings and F1 to the existing W1-U1/R1 contract, preserves the existing trigger and retry boundaries, and defines state, errors, and observable calls before repair. The single optional observed-generation marker uses the existing CRD status/generation mechanism and remains inside W1 API ownership; retaining it in Ready is necessary to preserve the demonstrated baseline behavior. F3 stays at the existing adapter comparison boundary. Available fake-client seams, local envtest, generators, and the established W3 digest support all planned proof. Classification remains ExecPlan: W1 owns the complete correction; the existing W3 schema handoff is sufficient and no new Strategy or user decision is needed.
 
-Current state: the three ACTIONABLE / AUTOFIX findings are corrected and reverified under the current user authorization. The M1-M10 invariant matrix, implementation review, executed behavioral evidence, and W3 schema handoff are complete. The main agent retains requirements and acceptance; lifecycle remains active pending explicit human outcome confirmation.
+Outcome confirmation quote: "レビューOKでした。クローズしてください。" (2026-12-07T22:41:56Z)
+
+Current state: completed with human review approval. The three ACTIONABLE / AUTOFIX findings, M1-M10 invariant matrix, implementation review, executed behavioral evidence, and W3 schema handoff are accepted. At closure revision `b4a4961298f254f5b33aadb1505d61d12327d98b`, the checked runtime, API, CRD, and installer hashes match the recorded validated versions. Closure changes only planning records and their links; the existing test evidence remains applicable.
 
 Completed material outcomes: meaningful Endpoints port updates are processed; observed generation prevents lost spec changes before or during selected work; empty Classic backend IPs cannot take the no-op path. Existing target isolation, shared-group order, settings, conflict handling, and retry ownership are preserved. The final corrected implementation has passed focused/full tests, lint, 85.2% coverage, local envtest, and installer integration checks.
 
@@ -158,4 +160,4 @@ Active failures or unresolved decisions: none within this repair. The actual OCI
 
 Safe retry or rollback posture: retain selected work or a promoted full request on failure without advancing the observed generation. Missing generation markers must conservatively select full refresh, supporting objects written before the new field. Preserve W3's immutable image pin and unrelated changes. No production downgrade or rollback is authorized.
 
-Next safe action: present the corrected implementation and evidence for human outcome confirmation. Retain active lifecycle status; do not infer commit, PR, deployment, publication, or external Fix-status authorization.
+Next safe action: none within this completed workstream. Retain this plan and its evidence for traceability.

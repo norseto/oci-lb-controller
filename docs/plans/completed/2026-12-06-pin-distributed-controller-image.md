@@ -1,7 +1,7 @@
 ---
 title: Pin the distributed controller image to a verified release digest
-status: in_progress
-review_status: none
+status: completed
+review_status: approved
 template_version: 3.1.0
 skill_version: 2.1.1
 created_at: 2026-12-05T16:13:04Z
@@ -9,7 +9,7 @@ created_at: 2026-12-05T16:13:04Z
 
 # Pin the distributed controller image to a verified release digest
 
-Parent Strategy: [Remediate the three remaining Daybreak findings](../../strategies/active/2026-12-06-remaining-daybreak-fixes.md), workstream W3. Its review is GO, its handoff is ready, and the user approved its boundaries with "この分割と範囲を承認します。" This child was requested with "それでは、計画をまとめて作成してください。"
+Parent Strategy: [Remediate the three remaining Daybreak findings](../../strategies/completed/2026-12-06-remaining-daybreak-fixes.md), workstream W3. Its review is GO, its handoff is ready, and the user approved its boundaries with "この分割と範囲を承認します。" This child was requested with "それでは、計画をまとめて作成してください。"
 
 ## Objective and Requirement Authority
 
@@ -127,7 +127,9 @@ Implementation approval quote: "それでは、実行を承認します。実装
 
 Planning review result: GO. The user-requested alternative uses cosign plus read-only Registry API inspection in place of Docker-based metadata inspection, preserving the same identity, platform, signature, and source/generated-image proof. Those read paths and the existing Kustomize digest/development-image consumer now have executed evidence. No new tool installation, write boundary, publication action, or weakened acceptance condition is required. Full installer generation and W1-integrated schema checks remain correctly assigned to implementation after the existing handoff.
 
-Current state: the W3 image identity and selection remain accepted, and the repaired W1 schema has passed refreshed installer preservation, repeated-generation, and development-image checks. Lifecycle remains in progress pending explicit human outcome confirmation; no external publication is authorized or performed.
+Outcome confirmation quote: "レビューOKでした。クローズしてください。" (2026-12-07T22:41:56Z)
+
+Current state: completed with human review approval. W3 image identity and selection, repaired W1 schema preservation, repeated generation, and development-image checks are accepted. At closure revision `b4a4961298f254f5b33aadb1505d61d12327d98b`, the CRD and installer hashes match the recorded validated versions. Closure changes only planning records and their links.
 
 Completed material outcomes: W3-U1 and W3-R1/R2/R3 have verified identity, executed producer, preservation, repeat-generation, and development-input evidence. The source, generated installer, and documented regeneration command select the same current release digest.
 
@@ -135,4 +137,4 @@ Active failures or unresolved decisions: none in the W3 implementation. The Make
 
 Safe retry or rollback posture: retain the existing image until verification succeeds. Failed generation or development-override output stays in its disposable copy. Preserve W1 schema changes and unrelated resources during retry or any authorized rollback of W3 image/README hunks. Clean up only temporary outputs created for this workstream. No deployed image is changed by local validation.
 
-Next safe action: present the integrated implementation and refreshed evidence for human outcome confirmation. Keep lifecycle status active; do not infer commit, publication, deployment, or external Fix-status authorization.
+Next safe action: none within this completed workstream. Retain this plan and its evidence for traceability.

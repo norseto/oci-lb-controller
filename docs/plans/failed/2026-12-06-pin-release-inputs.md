@@ -9,7 +9,7 @@ created_at: 2026-12-05T16:13:04Z
 
 # Pin release Actions and base images to verified immutable objects
 
-Parent Strategy: [Remediate the three remaining Daybreak findings](../../strategies/active/2026-12-06-remaining-daybreak-fixes.md), workstream W2. Its review is GO, its handoff is ready, and the user approved its boundaries with "この分割と範囲を承認します。" This child was requested with "それでは、計画をまとめて作成してください。"
+Parent Strategy: [Remediate the three remaining Daybreak findings](../../strategies/completed/2026-12-06-remaining-daybreak-fixes.md), workstream W2. Its review is GO, its handoff is ready, and the user approved its boundaries with "この分割と範囲を承認します。" This child was requested with "それでは、計画をまとめて作成してください。"
 
 Disposition: cancelled by the user as Won't Fix. The original implementation procedure and acceptance criteria below are retained for traceability, not as authorization to resume. Repository lifecycle rules represent a human-confirmed cancellation as `status: failed`; this does not mean that a remediation was implemented and failed validation.
 
