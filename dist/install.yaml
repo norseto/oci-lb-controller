@@ -203,6 +203,18 @@ spec:
           status:
             description: LBRegistrarStatus defines the observed state of LBRegistrar
             properties:
+              observedGeneration:
+                description: ObservedGeneration is the LBRegistrar spec generation
+                  most recently applied successfully.
+                format: int64
+                type: integer
+              pendingServices:
+                description: |-
+                  PendingServices contains namespace/name keys selected by Endpoints events.
+                  An empty list during pending or registering work means a full refresh.
+                items:
+                  type: string
+                type: array
               phase:
                 description: |-
                   INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
@@ -433,6 +445,18 @@ spec:
           status:
             description: LBRegistrarStatus defines the observed state of LBRegistrar
             properties:
+              observedGeneration:
+                description: ObservedGeneration is the LBRegistrar spec generation
+                  most recently applied successfully.
+                format: int64
+                type: integer
+              pendingServices:
+                description: |-
+                  PendingServices contains namespace/name keys selected by Endpoints events.
+                  An empty list during pending or registering work means a full refresh.
+                items:
+                  type: string
+                type: array
               phase:
                 description: |-
                   INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
@@ -706,7 +730,7 @@ spec:
         - --leader-elect
         command:
         - /manager
-        image: docker.io/norseto/oci-lb-registrar:v0.7.0-alpha.18
+        image: docker.io/norseto/oci-lb-registrar@sha256:32439187a1e481c365287f6fc88988793ff0ada55ac8ee1f8a45a6fe7783f093
         livenessProbe:
           httpGet:
             path: /healthz

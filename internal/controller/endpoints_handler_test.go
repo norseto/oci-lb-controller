@@ -261,3 +261,79 @@ func TestEndpointsHandlerEvents(t *testing.T) {
 	handler.Delete(ctx, event.TypedDeleteEvent[client.Object]{Object: ep}, nil)
 	handler.Generic(ctx, event.TypedGenericEvent[client.Object]{Object: ep}, nil)
 }
+
+func TestEndpointsHandlerUpdateFiltersEffectiveMembership(t *testing.T) {
+	ctx := context.Background()
+	registrar := &api.LBRegistrar{
+		ObjectMeta: metav1.ObjectMeta{Name: "registrar"},
+		Spec: api.LBRegistrarSpec{Service: &api.ServiceSpec{
+			Name: "svc", Namespace: "default", Port: intstr.FromInt(80), FilterByEndpoints: true,
+		}},
+		Status: api.LBRegistrarStatus{Phase: api.PhaseReady},
+	}
+	// Keep Endpoints for backward compatibility coverage.
+	old := &corev1.Endpoints{ //nolint:staticcheck
+		ObjectMeta: metav1.ObjectMeta{Name: "svc", Namespace: "default", ResourceVersion: "1"},
+		Subsets: []corev1.EndpointSubset{{ //nolint:staticcheck
+			Addresses: []corev1.EndpointAddress{{IP: "10.0.0.1"}, {IP: "10.0.0.2"}},
+			Ports: []corev1.EndpointPort{
+				{Name: "http", Port: 80, Protocol: corev1.ProtocolTCP},
+				{Name: "https", Port: 443, Protocol: corev1.ProtocolTCP},
+			},
+		}},
+	}
+	metadataOnly := old.DeepCopy()
+	metadataOnly.ResourceVersion = "2"
+	metadataOnly.Labels = map[string]string{"changed": "true"}
+	reordered := metadataOnly.DeepCopy()
+	reordered.ResourceVersion = "3"
+	addresses := reordered.Subsets[0].Addresses
+	addresses[0], addresses[1] = addresses[1], addresses[0]
+	reordered.Subsets[0].Addresses = append(addresses, addresses[0])
+	reordered.Subsets[0].NotReadyAddresses = []corev1.EndpointAddress{{IP: "10.0.0.9"}}
+	ports := reordered.Subsets[0].Ports
+	reordered.Subsets[0].Ports = []corev1.EndpointPort{ports[1], ports[0], ports[1]}
+	changed := reordered.DeepCopy()
+	changed.ResourceVersion = "4"
+	changed.Subsets[0].Addresses = changed.Subsets[0].Addresses[1:2]
+	renamed := old.DeepCopy()
+	renamed.ResourceVersion = "2"
+	renamed.Subsets[0].Ports[0].Name = "new-name"
+	reprotocol := old.DeepCopy()
+	reprotocol.ResourceVersion = "2"
+	reprotocol.Subsets[0].Ports[0].Protocol = corev1.ProtocolUDP
+
+	for _, tc := range []struct {
+		name     string
+		old, new client.Object
+		phase    string
+	}{
+		{"metadata only", old, metadataOnly, api.PhaseReady},
+		{"equivalent ready IPs and ports", metadataOnly, reordered, api.PhaseReady},
+		{"removed ready IP", reordered, changed, api.PhasePending},
+		{"renamed port", old, renamed, api.PhasePending},
+		{"changed port protocol", old, reprotocol, api.PhasePending},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clnt := fake.NewClientBuilder().WithScheme(setupScheme(t)).
+				WithObjects(registrar.DeepCopy()).WithStatusSubresource(registrar).Build()
+			handler := &EndpointsHandler{Client: clnt, Recorder: record.NewFakeRecorder(1)}
+			current := &api.LBRegistrar{}
+			key := client.ObjectKeyFromObject(registrar)
+			if err := clnt.Get(ctx, key, current); err != nil {
+				t.Fatal(err)
+			}
+			handler.Update(ctx, event.TypedUpdateEvent[client.Object]{ObjectOld: tc.old, ObjectNew: tc.new}, nil)
+			var updated api.LBRegistrar
+			if err := clnt.Get(ctx, key, &updated); err != nil {
+				t.Fatal(err)
+			}
+			if updated.Status.Phase != tc.phase {
+				t.Errorf("phase after Endpoints update = %q, want %q", updated.Status.Phase, tc.phase)
+			}
+			if tc.phase == api.PhaseReady && updated.ResourceVersion != current.ResourceVersion {
+				t.Errorf("equivalent Endpoints update changed registrar version from %q to %q", current.ResourceVersion, updated.ResourceVersion)
+			}
+		})
+	}
+}

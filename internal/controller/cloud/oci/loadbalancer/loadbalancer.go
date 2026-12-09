@@ -142,6 +142,38 @@ func GetBackendSet(
 	return targets, nil
 }
 
+type backendIdentity struct {
+	ipAddress string
+	port      int
+	weight    int
+}
+
+func sameBackends(current []ocilb.Backend, desired []ocilb.BackendDetails) bool {
+	if len(current) != len(desired) {
+		return false
+	}
+
+	currentCounts := make(map[backendIdentity]int, len(current))
+	for _, backend := range current {
+		if backend.IpAddress == nil || *backend.IpAddress == "" || backend.Port == nil || backend.Weight == nil {
+			return false
+		}
+		identity := backendIdentity{*backend.IpAddress, *backend.Port, *backend.Weight}
+		currentCounts[identity]++
+	}
+	for _, backend := range desired {
+		if backend.IpAddress == nil || backend.Port == nil || backend.Weight == nil {
+			return false
+		}
+		identity := backendIdentity{*backend.IpAddress, *backend.Port, *backend.Weight}
+		if currentCounts[identity] == 0 {
+			return false
+		}
+		currentCounts[identity]--
+	}
+	return true
+}
+
 func RegisterBackends(
 	ctx context.Context,
 	provider common.ConfigurationProvider,
@@ -169,6 +201,20 @@ func RegisterBackends(
 	}
 	weight := spec.Weight
 	backendSet := current.BackendSet
+	details := make([]ocilb.BackendDetails, 0, len(targets.Items))
+	for _, target := range targets.Items {
+		ipaddr := models.GetIPAddress(&target)
+		details = append(details, ocilb.BackendDetails{
+			IpAddress: &ipaddr,
+			Port:      &port,
+			Weight:    &weight,
+		})
+	}
+	if sameBackends(backendSet.Backends, details) {
+		logger.V(1).Info("backend membership unchanged, skipping update")
+		return nil
+	}
+
 	currentChecker := backendSet.HealthChecker
 	healthChecker := ocilb.HealthCheckerDetails{
 		Protocol:          currentChecker.Protocol,
@@ -194,16 +240,6 @@ func RegisterBackends(
 			Protocols:                      currentSSL.Protocols,
 			ServerOrderPreference:          ocilb.SslConfigurationDetailsServerOrderPreferenceEnum(currentSSL.ServerOrderPreference),
 		}
-	}
-
-	details := make([]ocilb.BackendDetails, 0)
-	for _, target := range targets.Items {
-		ipaddr := models.GetIPAddress(&target)
-		details = append(details, ocilb.BackendDetails{
-			IpAddress: &ipaddr,
-			Port:      &port,
-			Weight:    &weight,
-		})
 	}
 
 	request := ocilb.UpdateBackendSetRequest{
