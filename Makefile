@@ -190,12 +190,12 @@ GOVULNCHECK = $(LOCALBIN)/govulncheck-$(GOVULNCHECK_VERSION)-$(GO_TOOLCHAIN_VERS
 GOSEC       = $(LOCALBIN)/gosec-$(GOSEC_VERSION)-$(GO_TOOLCHAIN_VERSION)
 
 ## Tool Versions
-KUSTOMIZE_VERSION ?= v5.3.0
-CONTROLLER_TOOLS_VERSION ?= v0.17.0
+KUSTOMIZE_VERSION ?= v5.8.3
+CONTROLLER_TOOLS_VERSION ?= v0.20.0
 ENVTEST_VERSION ?= latest
-GOLANGCI_LINT_VERSION ?= v2.12.2
-GOVULNCHECK_VERSION ?= v1.3.0
-GOSEC_VERSION       ?= v2.26.1
+GOLANGCI_LINT_VERSION ?= v2.16.0
+GOVULNCHECK_VERSION ?= v1.11.0
+GOSEC_VERSION       ?= v2.31.0
 GO_TOOLCHAIN_VERSION := $(shell awk '$$1 == "toolchain" {print $$2}' go.mod)
 
 # Pin both go install package@version and the Go commands invoked by the checks.
